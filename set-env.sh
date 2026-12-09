@@ -2,8 +2,9 @@
 # 맥 터미널에서 직접 실행: 봇 인증 토큰만 입력받아 서버 .env의 BOT_TOKEN을 바꾼다
 # (웹훅 헤더 값은 건드리지 않는다. 처음 실행이라 .env가 없으면 헤더 값을 새로 만들어 보여 준다)
 set -e
-KEY="$HOME/.ssh/aitop100_gabia"
-SERVER="ubuntu@<서버 IP>"
+KEY="${AITOP100_SSH_KEY:-$HOME/.ssh/aitop100_gabia}"
+# 서버 주소는 저장소에 두지 않는다. 맥의 ~/.zshrc에 export AITOP100_SERVER=ubuntu@<서버 IP> 로 넣어 둔다
+SERVER="${AITOP100_SERVER:?AITOP100_SERVER가 비어 있어요. export AITOP100_SERVER=ubuntu@<서버 IP> 로 넣어 주세요}"
 
 read -r -s -p "봇 인증 토큰(BOT_TOKEN)을 붙여넣고 Enter: " BOT_TOKEN
 echo

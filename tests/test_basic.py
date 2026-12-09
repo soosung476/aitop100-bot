@@ -2,17 +2,25 @@
 # 사용법: .venv/bin/python tests/test_basic.py
 import asyncio
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 # 시험용 DB를 따로 써서 진짜 대화 기억은 건드리지 않는다
 os.environ["BOT_DB_PATH"] = str(Path(tempfile.mkdtemp()) / "test.db")
 # 기본 시험은 액션 서버 없이 돈다
 os.environ.pop("ACTION_API_BASE_URL", None)
+# 자료는 대회 문제마다 바뀌므로, 기본 시험은 연습용 가짜 액션 서버의 문서(.md)와 표(.csv)를 모은 임시 폴더로 돈다
+fixture = Path(tempfile.mkdtemp())
+example = ROOT / "examples" / "action_server"
+for path in [*(example / "data").glob("*.md"), *(example / "server_data").glob("*.csv")]:
+    shutil.copy(path, fixture / path.name)
+os.environ["BOT_DATA_DIR"] = str(fixture)
 
 import action_api
 import agent
@@ -86,14 +94,16 @@ conn.commit()
 conn.close()
 check("오래된 대화는 새로 시작", memory.load_history("u4") == [])
 
-# 말풍선 나누기 (하나에 1,000자, 최대 3개)
+# 말풍선 나누기 (하나에 BUBBLE_LIMIT자, 최대 MAX_BUBBLES개. 값이 바뀌어도 시험은 그대로 쓴다)
+LIMIT, MAX = main.BUBBLE_LIMIT, main.MAX_BUBBLES
 check("짧은 답", main.split_bubbles("안녕하세요") == ["안녕하세요"])
-bubbles = main.split_bubbles("\n".join(["가" * 300] * 8))
-check("긴 답 나누기", len(bubbles) == 3 and all(len(b) <= 1000 for b in bubbles))
+half = LIMIT // 2 - 1  # 이 길이의 두 줄이 말풍선 하나에 들어간다
+bubbles = main.split_bubbles("\n".join(["가" * half] * (2 * MAX)))
+check("긴 답 나누기", len(bubbles) == MAX and all(len(b) <= LIMIT for b in bubbles))
 bubbles = main.split_bubbles("\n".join(["가" * 300] * 20))
-check("너무 긴 답 생략", len(bubbles) == 3 and bubbles[-1].endswith("생략했어요)") and all(len(b) <= 1000 for b in bubbles))
-bubbles = main.split_bubbles("나" * 2500)
-check("줄바꿈 없는 긴 답", [len(b) for b in bubbles] == [1000, 1000, 500])
+check("너무 긴 답 생략", len(bubbles) == MAX and bubbles[-1].endswith("생략했어요)") and all(len(b) <= LIMIT for b in bubbles))
+bubbles = main.split_bubbles("나" * (LIMIT * (MAX - 1) + LIMIT // 2))
+check("줄바꿈 없는 긴 답", [len(b) for b in bubbles] == [LIMIT] * (MAX - 1) + [LIMIT // 2])
 check("마크다운 정리", main.clean_text('## 제목\n**굵게** 글\n```json\n{"a": 1}\n```') == '제목\n굵게 글\n{"a": 1}')
 
 # 시스템 프롬프트에 자료가 붙는지

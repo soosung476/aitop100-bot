@@ -2,7 +2,7 @@
 # 사용법:
 #   직접 입력하며 대화:      .venv/bin/python scripts/chat_test.py
 #   정해 둔 말을 차례로 보내기: .venv/bin/python scripts/chat_test.py "사과 주문되나요?" "2박스요"
-# 서버에서는 .env를 읽어야 하므로 README의 '시험 명령어'처럼 systemd-run으로 실행한다
+# 서버에서는 .env를 읽어야 하므로 docs/운영_메모.md의 '시험 명령어'처럼 systemd-run으로 실행한다
 import asyncio
 import logging
 import sys

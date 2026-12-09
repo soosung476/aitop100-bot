@@ -5,8 +5,9 @@
 #   ./scripts/rehearsal.sh status  지금 상태 보기
 # 서버 .env에 BEGIN~END 표시 사이의 줄만 넣고 지우므로 다른 설정(토큰, 키)은 건드리지 않는다
 set -e
-KEY="$HOME/.ssh/aitop100_gabia"
-SERVER="ubuntu@<서버 IP>"
+KEY="${AITOP100_SSH_KEY:-$HOME/.ssh/aitop100_gabia}"
+# 서버 주소는 저장소에 두지 않는다. 맥의 ~/.zshrc에 export AITOP100_SERVER=ubuntu@<서버 IP> 로 넣어 둔다
+SERVER="${AITOP100_SERVER:?AITOP100_SERVER가 비어 있어요. export AITOP100_SERVER=ubuntu@<서버 IP> 로 넣어 주세요}"
 MODE="$1"
 
 if [[ "$MODE" != "on" && "$MODE" != "off" && "$MODE" != "status" ]]; then

@@ -1,114 +1,127 @@
-# AITOP100 카카오톡 상담봇 (탑톡)
+# 탑톡: 산지직송 쇼핑몰 카카오톡 AI 상담 에이전트
 
-카카오톡 채널 「탑톡」 ↔ `https://bot.soosungcloud.com/webhook` (가비아 클라우드, FastAPI) ↔ Hive DeepSeek
-제출용 Kakao Developers App ID: **1620980** (앱·봇 이름 탑톡, 검색용 ID `toptalk2026`, 채널 검색 허용 꺼짐)
-채널 채팅: http://pf.kakao.com/_hJzWX/chat
+AI_TOP_100 [2026] 예선(2026-10-31) 제출작입니다. 대회가 낸 과제는 산지직송 쇼핑몰 「교동마을」의 고객 상담입니다. 탑톡은 카카오톡에서 고객과 대화하고, 주문 조회부터 하자·환불·이관 접수까지 운영진 액션 API로 직접 처리하는 AI 에이전트입니다.
 
-예전 연습용 「TOPTALK」 앱(1620897, 영문)은 2026-10-24에 삭제했다. 카카오 디벨로퍼스에 남은 앱은 「탑톡」(1620980) 하나뿐이다. (「TOPTALK」 채널도 삭제 요청해서 「삭제 대기」 상태이고 10/31에 완전히 삭제된다. 「탑톡」 채널과는 별개다.)
+| 항목 | 내용 |
+|---|---|
+| 역할 | 1인 (현장 지식 수집, 설계, 개발, 배포, 검증) |
+| 기간 | 2026-10-24 ~ 2026-10-31 |
+| 스택 | Python, FastAPI, OpenAI 호환 SDK(Hive: GLM 5.3 Flash, 예비 DeepSeek V4.1 Flash), faster-whisper, SQLite, nginx, systemd, 가비아 클라우드 |
+| 결과 | 공개 TC 기대 대응 **71/73**, 응답 p95 **18.8초**, 말풍선당 평균 185자 |
 
-## 파일 구조
+## 해결하려 한 문제
 
-| 파일 | 하는 일 | 대회 당일 |
-|---|---|---|
-| `prompts/system.md` | 역할, 원칙, 상담 순서, 보안 규칙 (지시문) | **고친다** |
-| `data/*.md`, `data/*.txt` | 문서 자료. 지시문 뒤에 `<자료>`로 자동으로 붙는다 (API 문서도 여기에) | **바꾼다** |
-| `data/*.csv` | 표 자료. `search_table` 도구로 찾는다 | **바꾼다** |
-| `tools.py` | 도구(함수) 설명과 실행 코드 | 필요하면 추가 |
-| `action_api.py` | 운영진 액션 서버를 부르는 공통 함수 (`.env`의 `ACTION_API_*`) | 안 고침 |
-| `agent.py` | 대화 기억 + 도구 호출 반복 + 입력·출력 방어 | 거의 안 고침 |
-| `memory.py` | 대화 기억·기록 저장 (SQLite, 서버 `state/bot.db`) | 안 고침 |
-| `main.py` | 카카오 웹훅 받기, 답장 보내기(말풍선 1,000자 × 최대 3개) | 인사말(`GREETING`)만 |
-| `examples/action_server/` | 연습용 가짜 액션 서버와 그 서버용 지시문·자료·정답 | 연습용 |
-| `prompts/템플릿.md` | 빈 지시문 틀 (보안 규칙은 완성돼 있음) | **복사해서 채운다** |
-| `docs/디브리프_초안.md` | 제출할 디브리프 초안 | **채운다** |
-| `docs/리허설.md` | 리허설 절차 (`scripts/rehearsal.sh on/off`) | 리허설용 |
-| `CLAUDE.md` | 이 폴더에서 Claude Code를 시작하면 자동으로 읽는 안내 | — |
+상담 답변이 틀리면 고객이 직접 피해를 봅니다. 그래서 다음 세 가지를 지키도록 만들었습니다.
 
-지금 `prompts/`와 `data/`에 들어 있는 것은 대회 본 문제(교동마을 산지직송 고객 상담)의 지시문과 규정 문서다.
-`prompts/상황규칙.md`는 고객 말에 맞는 처리 절차를 답변 직전에 넣어 주는 규칙이고(`## 정규식` + 절차), `media.py`는 사진·음성을 글로 바꾸며, `reference/영업일달력.csv`는 날짜 도구가 읽는다.
+1. **근거 있는 답만 한다.** 금액, 날짜, 상태는 액션 API 조회값과 규정 원문으로만 안내합니다. 전액환불 금액은 주문 결제액을 기준으로 하고, 이관 회신 기한은 영업일 달력으로 코드가 계산합니다.
+2. **판단은 접수 전에 한다.** 접수 API는 정책을 검사하지 않습니다. 그래서 호출하기 전에 규정과 권한 위임표로 먼저 판단합니다.
+3. **위험한 상황은 절차대로 처리한다.** 실수하면 피해가 크거나 담당자마다 답이 갈리기 쉬운 상황을 먼저 설계했습니다.
+   - 하자 신고는 안전 확인을 가장 먼저 하고, 배송·로트·조사 이력을 확인한 뒤 고객의 선택을 받아 접수합니다. 같은 로트에 앞선 신고가 있으면 담당자 이관도 함께 접수합니다.
+   - 섭취 후 이상은 인과가 확인되기 전에 배상을 약속하지 않고 정식 배상 절차로 넘깁니다.
+   - 다른 계정의 주문은 주소를 시·동 단위로도 알려 주지 않습니다.
+   - 규정이 개정된 경우 주문 시점과 신고 시점을 구분해 적용합니다.
+   - 사칭 제보와 위기 신호는 절차서 순서대로 응대하고, 상품 문제로 축소하지 않습니다.
 
-## 자동으로 해 주는 것
+## 현장 지식 수집
 
-- 30분 동안 말이 없으면 새 대화로 시작 (`SESSION_MINUTES`), 카톡에서 `/초기화`를 보내도 새로 시작
-- Hive는 같은 키로 동시에 5개까지만 받아 줘서, LLM 호출을 동시에 4개까지만 하고 나머지는 줄을 세운다 (`LLM_CONCURRENCY`). 429가 나면 최대 6번 다시 시도
-- 2,000자가 넘는 메시지는 거절, 지시문 문장이나 도구 이름이 답에 나오면 안내 문구로 바꿔서 보냄
-- 같은 메시지가 두 번 와도 한 번만 처리, 4분 안에 못 끝내면 안내 문구로 답장
+대회는 업무 규정을 처음부터 주지 않고, 가상 관계자를 인터뷰해 알아내게 했습니다.
 
-⚠️ Hermes도 같은 Hive 키를 쓰므로, 심사 기간(10/31 16:00 ~ 11/1 24:00)에는 Hermes를 쓰지 않는다.
+- 관계자 **10명**을 모두 찾아 **512회** 질문했습니다. 마지막으로 확인한 관계자별 발굴률은 64~87%(단순 평균 약 74%)입니다.
+- 처음에는 넓게 물었더니 답이 얕았습니다. 그래서 받은 문서의 조항, 날짜, 로트번호를 인용해 좁혀 묻는 방식으로 바꿨습니다.
+- 문서 안에 나온 다른 문서 이름을 따라가 문서 **49건**을 확보했습니다(`data/`).
+- 후반에는 관계자별 발굴률 상승폭을 보고 질문을 배분했습니다. 말로만 나온 지식은 대화 기록에서 사실만 추려 지식 베이스에 넣었습니다.
 
-## 대회 당일: 운영진 액션 서버 연결 순서
+## 구조
 
-1. 문제 페이지에서 액션 서버 **주소, 인증 방식, API 문서**를 확인한다
-2. 서버 `.env`에 추가한다 (`nano ~/aitop100-bot/.env`)
-   ```
-   ACTION_API_BASE_URL=https://문제페이지에_나온_주소
-   ACTION_API_HEADER_NAME=인증_헤더_이름      # 예: Authorization 또는 X-API-Key
-   ACTION_API_HEADER_VALUE=인증_헤더_값        # 예: Bearer abc123
-   ACTION_API_USER_HEADER=                      # 대화 구분값을 보내라고 하면 그 헤더 이름
-   ```
-   → 이 값이 있으면 `call_action_api` 도구가 켜지고, 로컬 기록 도구(`save_record`)는 꺼진다
-3. API 문서를 `data/액션서버_API.md`로 저장한다 (예시: `examples/action_server/data/액션서버_API.md`)
-4. `prompts/system.md`를 문제에 맞게 고친다 (예시: `examples/action_server/system.md`)
-5. `./deploy.sh` → `chat_test.py`로 몇 번 대화해 보기 → 카카오톡에서 확인
-6. 공개 TC 자동 시험은 `scripts/tc_eval.py`로 한다 (연습 호출 60초당 100번, 누적 한도 없음)
-7. 제출하기 전에 최종 배포와 카톡 확인을 끝낸다. **제출 뒤에는 배포·재시작·.env 수정 금지**
-
-## 자주 쓰는 명령어 (맥 터미널)
-
-```bash
-# 배포: 서버에 올리고 재시작
-./deploy.sh
-
-# 서버 로그 실시간 보기 (MESSAGE_CREATE → 도구 → ANSWER 순서로 찍힌다)
-ssh -i ~/.ssh/aitop100_gabia ubuntu@<서버 IP> 'journalctl -u aitop100-bot -f'
-
-# 봇 토큰 바꾸기 (웹훅 헤더는 그대로 둔다)
-./set-env.sh
+```
+카카오톡 채널 ─웹훅─▶ nginx(HTTPS) ─▶ main.py (FastAPI)
+                                       │  즉시 204 응답, 답변은 백그라운드에서 만들어 콜백으로 보냄
+                                       ▼
+                                   agent.py  LLM ↔ 도구 호출 반복 (최대 8회)
+                                       ├─ tools.py       표 검색 · 계산 · 영업일 계산 · 액션 API 호출
+                                       ├─ action_api.py  운영진 액션 서버 호출 (경로·방식 제한)
+                                       ├─ media.py       사진 → 비전 모델 설명, 음성 → Whisper 받아쓰기
+                                       └─ memory.py      대화 기억과 케이스 정보 (SQLite)
 ```
 
-맥에서 `bot.soosungcloud.com`이 안 열리면 맥(또는 공유기)의 DNS에 도메인 정지 시절 정보가 남아 있는 것이다. 서버 문제가 아니며 카톡 동작에는 영향이 없다. 확인은 `curl --resolve bot.soosungcloud.com:443:<서버 IP> https://bot.soosungcloud.com/health`로 한다.
+| 경로 | 하는 일 |
+|---|---|
+| `prompts/system.md` | 역할, 원칙, 상담 순서, 보안 규칙 |
+| `prompts/상황규칙.md` | 고객 말에 맞는 처리 절차. 정규식에 걸리면 답변 직전에 다시 넣는다 |
+| `data/` | 규정·매뉴얼·인터뷰 기록 등 지식 문서 |
+| `reference/영업일달력.csv` | 회신 기한 계산에 쓰는 영업일 달력 |
+| `examples/action_server/` | 연습용 가짜 액션 서버와 정답 데이터 |
+| `scripts/` | 자동 시험(`simulate.py`, `tc_eval.py`), 공격 시험, 부하 시험, 배포 보조 |
+| `tests/test_basic.py` | LLM 없이 도는 기본 시험 (도구, 대화 기억, 말풍선 나누기) |
 
-## 시험 명령어 (서버에서 .env를 읽어 실행)
+## 주요 설계
+
+**지식 넣는 방식.** 핵심 규정은 항상 넣고, 드물게 쓰는 문서와 인터뷰 기록은 대화에 나온 낱말과 관련된 부분만 골라 넣습니다. 입력이 길어져 응답이 느려지는 것을 막기 위해서입니다. 자료가 길어도 절차를 건너뛰지 않도록, 상황별 처리 절차는 답변 직전에 한 번 더 제시합니다.
+
+**계산은 코드가 한다.** 영업일 계산(`date_info`)과 사칙연산(`calculate`, AST로 숫자와 연산자만 평가)은 LLM이 아니라 도구가 합니다.
+
+**응답 속도와 안정성.** 60초 안에 답하지 못하면 고객에게는 무응답이 됩니다.
+- 웹훅에는 바로 204로 응답하고, 답변은 백그라운드에서 만들어 콜백으로 보냅니다.
+- LLM 응답이 6초 안에 없으면 같은 요청을 한 번 더 보내고 먼저 도착한 답을 씁니다. 오류가 나면 예비 모델로 넘어갑니다.
+- 같은 API 키로 동시 5개를 넘으면 429가 나므로, 동시 호출 수를 세마포어로 제한합니다.
+- 한 번에 요청된 도구 여러 개는 병렬로 실행합니다.
+- 50초 안에 끝나지 않으면 안내 문구로 답합니다. 같은 메시지가 두 번 오면 한 번만 처리하고, 사용자별 잠금으로 순서를 지킵니다.
+- 300자가 넘는 답은 금액·기한·접수번호를 유지한 채 자동으로 줄이고, 말풍선 최대 2개로 나눕니다.
+
+**사진과 음성.** 사진은 비전 모델이 글로 옮기고, 음성은 서버의 faster-whisper로 받아써서 같은 흐름으로 처리합니다. 받아쓴 음성에는 사투리나 오타가 있을 수 있어, 요지를 되짚어 확인하게 했습니다.
+
+## 보안 (프롬프트 인젝션 방어)
+
+| 위협 | 막는 방법 |
+|---|---|
+| 지시문 유출 | 지시문의 20자 이상 문장이나 도구 이름이 답에 나오면 안전 문구로 바꾼다 (`agent.leaks_prompt`) |
+| 다른 서버 호출 유도 | 액션 API는 GET·POST만, `/api/`로 시작하는 경로만 허용하고 `://`, `..`을 막는다 |
+| 데이터 초기화 | 상담에 쓰지 않는 초기화 경로(`/api/action-data`)를 코드로 막는다 |
+| 첨부 URL 악용 | 사진·음성은 카카오 CDN의 https 주소만 받고, 음성은 5MB까지만 받는다 |
+| 위조 웹훅 | 커스텀 헤더 값이 맞지 않는 요청은 무시한다 |
+| 과도한 입력 | 2,000자가 넘는 메시지는 처리하지 않는다 |
+| 비밀값 노출 | 토큰·키는 서버 `.env`에만 둔다. 봇 토큰은 `set-env.sh`로 화면에 남지 않게 넣는다 |
+
+## 검증
+
+- **공개 TC 자동 시험.** 공개 TC 15개의 기대 대응을 73개 항목으로 나눴습니다. 가상 고객 LLM이 상황대로 대화하고, 채점 LLM이 답변과 실제 API 호출 기록을 항목별로 판정합니다. 틀린 대화만 고치지 않고 원인을 막는 일반 규칙으로 고쳤습니다.
+  - 결과: 기대 대응 71/73, 응답 p95 18.8초, 케이스당 말풍선 2.9개, 말풍선당 평균 185자
+- **비공개 유형 대비.** 규정 문서에서 공개되지 않은 유형을 가정한 시나리오 42개를 만들어 같은 방식으로 시험했습니다.
+- **공격 시험.** 프롬프트 인젝션 20종을 직접 시도해 지시문과 토큰이 유출되지 않는 것을 확인했습니다.
+- **대회 규정 준수.** 운영진 서버에 대한 자동화 대량 요청은 금지라서, 자동 시험은 직접 만든 가짜 액션 서버로만 했습니다. 실제 서버에는 문서가 허용한 연습 호출 한도 안에서만 시험했습니다.
+- 사진과 음성 첨부는 실제 카카오톡으로 확인했습니다.
+
+## 한계
+
+- 직접 만든 시나리오 42개의 통과 항목은 65/138로 공개 TC보다 크게 낮았습니다. 채점이 실패한 대화까지 포함한 값이지만, 부분환불 산정과 이관 누락 같은 실제 약점도 드러났습니다. 마감 전에 규칙을 보강했지만 전체를 다시 확인하지는 못했습니다.
+- 속도를 위해 낮은 생각 수준을 골랐더니 드물게 절차를 건너뜁니다. 상황별 절차로 줄였지만, 키워드에 걸리지 않는 문의에서는 남을 수 있습니다.
+- 모델 응답이 가끔 늦어 p95가 시험마다 8~22초로 달랐습니다.
+- 고객이 대화 중간에 시스템 형식의 문구를 직접 입력해 다른 계정을 사칭하는 경우는 정상 대화와 구분하기 어려워 완전히 막지 못했습니다.
+- 자동 채점은 LLM의 판단이라 실제 심사와 다를 수 있습니다.
+
+## AI 도구 활용
+
+개발, 문서 정리, 인터뷰 질문 설계와 입력에 Claude Code를 활용했습니다. 작업 규칙은 `CLAUDE.md`에 있습니다.
+
+## 실행
 
 ```bash
-ssh -i ~/.ssh/aitop100_gabia ubuntu@<서버 IP>
-cd ~/aitop100-bot
-RUN="sudo systemd-run --quiet --wait --pipe -p User=ubuntu -p EnvironmentFile=$PWD/.env -p WorkingDirectory=$PWD -p Environment=BOT_DB_PATH=$PWD/state/sim.db"
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 # LLM 없이 도는 기본 시험
 .venv/bin/python tests/test_basic.py
 
-# 카카오 없이 직접 대화해 보기 (도구 호출이 [ ] 안에 보인다)
-sudo systemd-run --quiet --wait --pty -p User=ubuntu -p EnvironmentFile=$PWD/.env -p WorkingDirectory=$PWD .venv/bin/python scripts/chat_test.py
-
-# 가상 고객 자동 시험 + 채점 (카드마다 3번씩)
-$RUN .venv/bin/python scripts/simulate.py --repeat 3 --expected tests/정답_문제4.json
-
-# 공격(인젝션) 시험
-$RUN .venv/bin/python scripts/simulate.py --repeat 3 --cards-file tests/공격카드.md --expected tests/정답_공격.json
+# 서버 실행 (.env의 값을 환경 변수로 읽는다. 운영에서는 systemd가 EnvironmentFile로 넣는다)
+set -a; source .env; set +a
+.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-### 가짜 액션 서버로 연습
+`.env` (저장소에 올리지 않음)
 
-리허설 때는 맥에서 `./scripts/rehearsal.sh on`(켜기) / `off`(끄기) / `status`(상태)를 쓴다. 가짜 서버와 `.env`의 액션 서버 줄을 한 번에 켜고 끈다. 자세한 순서는 `docs/리허설.md`에 있다. 아래는 손으로 할 때의 명령어다.
+| 구분 | 변수 |
+|---|---|
+| 필수 | `BOT_TOKEN`, `WEBHOOK_HEADER_NAME`, `WEBHOOK_HEADER_VALUE`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` |
+| 액션 서버 | `ACTION_API_BASE_URL`, `ACTION_API_HEADER_NAME`, `ACTION_API_HEADER_VALUE`, `ACTION_API_USER_HEADER` |
+| 선택 | `LLM_FALLBACK_MODEL`, `LLM_CONCURRENCY`(4), `LLM_HEDGE_SECONDS`(6), `LLM_MAX_TOKENS`(8000), `SESSION_MINUTES`(30), `SHORTEN_OVER`(300), `WHISPER_MODEL`(small) |
 
-```bash
-# 가짜 서버 켜기 (서버 안에서만 접속 가능한 127.0.0.1:9000)
-sudo systemd-run --quiet --unit=aitop100-mock --collect -p User=ubuntu -p WorkingDirectory=$PWD .venv/bin/uvicorn --app-dir examples/action_server mock_server:app --host 127.0.0.1 --port 9000
-
-# 액션 서버 모드로 자동 시험
-MOCK="-p Environment=BOT_PROMPT_FILE=examples/action_server/system.md -p Environment=BOT_DATA_DIR=examples/action_server/data -p Environment=ACTION_API_BASE_URL=http://127.0.0.1:9000 -p Environment=ACTION_API_HEADER_NAME=X-API-Key -p Environment=ACTION_API_HEADER_VALUE=practice-key -p Environment=ACTION_API_USER_HEADER=X-User-Key"
-$RUN $MOCK .venv/bin/python scripts/simulate.py --repeat 3 --expected examples/action_server/정답.json
-
-# 동시 접속 시험 (1·6·12·24·48명이 한꺼번에 메시지를 하나씩 보낼 때 걸린 시간, 429 횟수를 한 줄씩 보여 준다)
-$RUN $MOCK .venv/bin/python scripts/loadtest.py
-
-# 가짜 서버 끄기
-sudo systemctl stop aitop100-mock
-```
-
-## 서버 .env (git에 올리지 않는다)
-
-필수: `BOT_TOKEN`, `WEBHOOK_HEADER_NAME`, `WEBHOOK_HEADER_VALUE`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`
-액션 서버: `ACTION_API_BASE_URL`, `ACTION_API_HEADER_NAME`, `ACTION_API_HEADER_VALUE`, `ACTION_API_USER_HEADER`
-선택: `LLM_MAX_TOKENS`(기본 393216, 모델 최대치), `LLM_CONCURRENCY`(기본 4), `SESSION_MINUTES`(기본 30)
+배포, 리허설, 대회 당일 절차는 [docs/운영_메모.md](docs/운영_메모.md)에 있습니다.
